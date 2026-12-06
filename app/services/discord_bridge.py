@@ -237,7 +237,9 @@ async def _deliver_feed(feed, data, site):
     for un in notified:
         add_notif(un, title, plain[:500], final_img, btn, room_url, "discord")
         push_bg(un, title, plain[:200], final_img, room_url, "discord")
-    await tg.tg_deliver(tgs, final_text, final_img, btn, room_url, "dc", feed["channel_name"] or data["channel_name"] or "")
+    # نفس رسالة ديسكورد لا تصل لنفس القناة مرتين حتى لو كانت ضمن أكثر من تغذية
+    keys = [("dc:" + str(data.get("message_id") or data["message_url"]), 86400)]
+    await tg.tg_deliver(tgs, final_text, final_img, btn, room_url, "dc", feed["channel_name"] or data["channel_name"] or "", keys)
 
 
 def build_client():

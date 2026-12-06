@@ -12,6 +12,14 @@ from .services.extras import fanout
 from .services import telegram as tg
 
 
+LIVE_REPEAT_WINDOW = 2 * 3600  # لا تنبيه بث ثانٍ لنفس القناة قبل ساعتين (يمنع تكرار التذبذب وإعادة تشغيل البث)
+
+
+def _owner_first(events):
+    """حساب الإدارة أولاً: إن كانت القناة الرسمية مرتبطة بأكثر من حساب، تصلها رسالة الإدارة وحدها"""
+    return sorted(events, key=lambda e: (e[0]["added_by"] != C.ADMIN_USERNAME, e[0]["id"]))
+
+
 # ═══ كيك + تيك توك (بث مباشر) ═══
 async def _live_job(kind, table, fetch, every, batch, conc, url_of, tpl_key, btn_key, btn_def, label, src):
     due = q("SELECT DISTINCT slug FROM " + table + " WHERE enabled=1 AND last_check<? ORDER BY last_check LIMIT ?", (now() - every, batch))
@@ -49,12 +57,21 @@ async def _live_job(kind, table, fetch, every, batch, conc, url_of, tpl_key, btn
     async def notify(r, info):
         msg_text, msg_img = S.split_msg_img(r["msg"])
         url = url_of(r["slug"])
+        # نفس البث لا يصل لنفس قناة تيليجرام مرتين، حتى لو أضاف القناة أكثر من حساب
+        # أو تذبذبت حالة البث (اختفى ثم عاد خلال دقائق)
+        keys = [("live:" + kind + ":" + r["slug"].lower(), LIVE_REPEAT_WINDOW)]
+        if info.get("sid"):
+            keys.append(("live:" + kind + ":" + r["slug"].lower() + ":" + info["sid"], 24 * 3600))
         text = (msg_text or cfg(tpl_key)).replace("{name}", info["name"]).replace("{title}", info["title"]).replace("{url}", url)
         btn = r["btn_text"] or cfg(btn_key, btn_def)
         image = msg_img or info.get("banner") or info["thumb"]
         await fanout(r["added_by"], kind=kind, title=info["name"] + " يبث الآن", body=info["title"] or label, text=text, image=image,
-                     btn=btn, url=url, source=src, source_name=info["name"], push_tag=kind + ":" + str(r["id"]))
-    await asyncio.gather(*(notify(r, i) for r, i in events), return_exceptions=True)
+                     btn=btn, url=url, source=src, source_name=info["name"], push_tag=kind + ":" + str(r["id"]), keys=keys)
+    for r, i in _owner_first(events):
+        try:
+            await notify(r, i)
+        except Exception as e:
+            print("[" + kind + " notify] " + repr(e))
 
 
 async def job_kick():
@@ -70,6 +87,14 @@ async def job_tt():
 
 
 # ═══ يوتيوب ═══
+def _yt_recent(pub, window):
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat((pub or "").replace("Z", "+00:00")).timestamp() > time.time() - window
+    except Exception:
+        return False
+
+
 async def job_yt():
     due = q("SELECT DISTINCT channel_id FROM yt_channels WHERE enabled=1 AND last_check<? ORDER BY last_check LIMIT ?", (now() - 300, C.BATCH_YT))
     cids = [r["channel_id"] for r in due]
@@ -93,11 +118,12 @@ async def job_yt():
                 continue
             latest = items[0]["id"]
             if r["last_video"] and latest != r["last_video"] and r["auto_send"]:
-                fresh = []
-                for it in items:
-                    if it["id"] == r["last_video"]:
-                        break
-                    fresh.append(it)
+                ids = [it["id"] for it in items]
+                if r["last_video"] in ids:
+                    fresh = items[:ids.index(r["last_video"])]
+                else:
+                    # آخر فيديو اختفى من الخلاصة (حُذف أو تذبذبت الخلاصة): لا نعيد إرسال القديم، فقط ما نُشر آخر 6 ساعات
+                    fresh = [it for it in items if _yt_recent(it.get("pub"), 6 * 3600)]
                 for v in reversed(fresh[:3]):
                     new_vids.append((r, v))
             c.execute("UPDATE yt_channels SET last_video=?,last_check=? WHERE id=?", (latest, t, r["id"]))
@@ -111,8 +137,13 @@ async def job_yt():
         run("INSERT OR IGNORE INTO recent_videos(video_id,ch_name,title,thumb,url,ts,added_by) VALUES(?,?,?,?,?,?,?)",
             (v["id"], r["name"], v["title"], thumb, url, t, r["added_by"]))
         await fanout(r["added_by"], kind="yt", title="فيديو جديد من " + r["name"], body=v["title"], text=text, image=msg_img or thumb,
-                     btn=btn, url=url, source="yt", source_name=r["name"], push_tag="yt:" + v["id"])
-    await asyncio.gather(*(notify(r, v) for r, v in new_vids), return_exceptions=True)
+                     btn=btn, url=url, source="yt", source_name=r["name"], push_tag="yt:" + v["id"],
+                     keys=[("yt:" + v["id"], 60 * 86400)])
+    for r, v in _owner_first(new_vids):
+        try:
+            await notify(r, v)
+        except Exception as e:
+            print("[yt notify] " + repr(e))
 
 
 # ═══ X / تويتر ═══
@@ -190,8 +221,13 @@ async def job_tw():
                 .replace("{text}", htmllib.escape(tw_["text"][:3500], quote=False)).replace("{url}", url))
         image = msg_img or (tw_["images"][0] if tw_["images"] else "")
         await fanout(r["added_by"], kind="tw", title=name + " — تغريدة جديدة", body=tw_["text"][:400], text=text, image=image,
-                     btn=r["btn_text"] or cfg("btn_tw", "عرض التغريدة"), url=url, source="tw", source_name=name, push_tag="tw:" + tw_["id"])
-    await asyncio.gather(*(notify(r, x) for r, x in events), return_exceptions=True)
+                     btn=r["btn_text"] or cfg("btn_tw", "عرض التغريدة"), url=url, source="tw", source_name=name, push_tag="tw:" + tw_["id"],
+                     keys=[("tw:" + tw_["id"], 14 * 86400)])
+    for r, x in _owner_first(events):
+        try:
+            await notify(r, x)
+        except Exception as e:
+            print("[tw notify] " + repr(e))
 
 
 # ═══ العضوية + التنظيف ═══
@@ -221,6 +257,7 @@ async def job_cleanup():
     t = now()
     with tx() as c:
         c.execute("DELETE FROM discord_seen WHERE ts<?", (t - 7 * 86400,))
+        c.execute("DELETE FROM tg_sent_keys WHERE ts<?", (t - 61 * 86400,))
         c.execute("DELETE FROM sessions WHERE expires<?", (t,))
         c.execute("DELETE FROM rate_limits WHERE ts<?", (t - 3600,))
         c.execute("DELETE FROM security_log WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY id DESC) rn FROM security_log) WHERE rn > 5000)")

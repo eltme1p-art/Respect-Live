@@ -139,11 +139,11 @@ def add_notif(username, title, body, image="", btn="", url="", kind="admin", ts=
         (username, (title or "")[:200], (body or "")[:500], image or "", btn or "", url or "", kind, ts or now()))
 
 
-async def fanout(owner, *, kind, title, body, text, image, btn, url, source, source_name, push_tag):
+async def fanout(owner, *, kind, title, body, text, image, btn, url, source, source_name, push_tag, keys=None):
     """تنبيه واحد لصاحب القناة: سجل داخلي + إشعار متصفح + كل قنواته في تيليجرام"""
     state.STATS["events"] += 1
     add_notif(owner, title, body, image, btn, url, kind)
     push_bg(owner, title, body or title, image, url, push_tag)
     rows = q("SELECT * FROM tg_channels WHERE added_by=? AND enabled=1", (owner,))
     if rows:
-        await tg.tg_deliver(rows, text, image, btn, url, source, source_name)
+        await tg.tg_deliver(rows, text, image, btn, url, source, source_name, keys)

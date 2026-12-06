@@ -89,7 +89,7 @@ async def kick_fetch(slug):
             bn = _u(j.get("banner_image")) or _u(j.get("offline_banner_image"))
             return {"name": u.get("username") or slug, "avatar": u.get("profile_pic") or j.get("profile_pic") or "", "banner": bn or "",
                     "live": bool(ls.get("is_live")), "title": ls.get("session_title") or "", "viewers": ls.get("viewer_count") or 0,
-                    "thumb": _u(ls.get("thumbnail"))}
+                    "thumb": _u(ls.get("thumbnail")), "sid": str(ls.get("id") or ls.get("created_at") or ls.get("start_time") or "")}
         except Exception:
             continue
     return None
@@ -137,7 +137,8 @@ async def tt_fetch(uname):
     if isinstance(cover, dict):
         cover = (cover.get("urlList") or [""])[0]
     return {"name": name or uname, "avatar": avatar, "banner": "", "live": bool(live), "title": lr.get("title") or "",
-            "viewers": stats.get("userCount") or 0, "thumb": cover if isinstance(cover, str) else ""}
+            "viewers": stats.get("userCount") or 0, "thumb": cover if isinstance(cover, str) else "",
+            "sid": str(lr.get("id") or lr.get("roomId") or user.get("roomId") or lr.get("startTime") or "")}
 
 
 async def tt_record(uname):

@@ -67,12 +67,39 @@ def tg_log(tg_id, chat_id, source, source_name, text, image, url, ok):
         print("[TG log] " + str(e))
 
 
-async def tg_deliver(rows, text, image, btn, url, source, source_name=""):
-    """يرسل مرة واحدة لكل chat_id (منع التكرار) ويسجّل في سجل كل قناة. يرجع {chat_id: نجاح}"""
+def claim_send(chat_id, keys):
+    """منع التكرار على مستوى القناة نفسها مهما كان عدد الحسابات المرتبطة بها.
+    keys: [(مفتاح الحدث, نافذة بالثواني)]. يرجع False إن وصل نفس الحدث لهذه القناة خلال نافذته."""
+    if not keys:
+        return True
+    t = now()
+    cid = str(chat_id)
+    try:
+        with tx() as c:
+            for k, win in keys:
+                r = c.execute("SELECT ts FROM tg_sent_keys WHERE chat_id=? AND k=?", (cid, k)).fetchone()
+                if r and r[0] > t - win:
+                    return False
+            for k, _ in keys:
+                c.execute("INSERT OR REPLACE INTO tg_sent_keys(chat_id,k,ts) VALUES(?,?,?)", (cid, k, t))
+    except Exception as e:
+        print("[TG dedupe] " + str(e))
+    return True
+
+
+async def tg_deliver(rows, text, image, btn, url, source, source_name="", keys=None):
+    """يرسل مرة واحدة لكل chat_id (منع التكرار) ويسجّل في سجل كل قناة. يرجع {chat_id: نجاح}
+    keys: مفاتيح الحدث — القناة لا تستلم نفس الحدث مرتين حتى لو أضافها أكثر من حساب."""
     results = {}
+    skipped = set()
     for tg in rows:
         cid = tg["chat_id"]
+        if cid in skipped:
+            continue
         if cid not in results:
+            if not claim_send(cid, keys):
+                skipped.add(cid)
+                continue
             try:
                 results[cid] = bool(await tg_send(cid, text, image, btn, url))
             except Exception:

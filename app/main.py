@@ -53,6 +53,7 @@ class SecurityHeaders:
 async def lifespan(app):
     db.init_db(hash_pw, new_salt)
     try:
+        tg.log_channel_map()
         n = tg.enforce_exclusive()
         if n:
             print("[TG exclusive] removed " + str(n) + " duplicate link(s) of the main channel")

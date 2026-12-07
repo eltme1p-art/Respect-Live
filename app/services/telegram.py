@@ -142,6 +142,22 @@ def enforce_exclusive():
     return len(removed)
 
 
+def log_channel_map():
+    """سجل تشخيصي عند التشغيل: كل قناة تيليجرام ومن هم الحسابات المرتبطة بها"""
+    try:
+        groups = {}
+        for r in q("SELECT id, chat_id, username, name, added_by, owner_tg_username, enabled FROM tg_channels"):
+            groups.setdefault(chat_canon(r["chat_id"], r["username"]), []).append(r)
+        for k, rs in groups.items():
+            print("[TG map] " + k + " | " + " ; ".join(
+                str(r["id"]) + ":" + str(r["chat_id"]) + "/" + str(r["username"] or "-") + " '" + str(r["name"] or "")[:30] + "' by=" + str(r["added_by"]) +
+                " tg=" + str(r["owner_tg_username"] or "-") + (" off" if not r["enabled"] else "") for r in rs))
+        for r in q("SELECT username FROM users WHERE lower(username) LIKE '%zd%'"):
+            print("[TG map] site user: " + r["username"])
+    except Exception as e:
+        print("[TG map] " + repr(e))
+
+
 def claim_send(chat_id, keys):
     """منع التكرار على مستوى القناة نفسها مهما كان عدد الحسابات المرتبطة بها.
     keys: [(مفتاح الحدث, نافذة بالثواني)]. يرجع False إن وصل نفس الحدث لهذه القناة خلال نافذته."""

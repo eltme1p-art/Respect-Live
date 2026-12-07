@@ -152,8 +152,16 @@ def log_channel_map():
             print("[TG map] " + k + " | " + " ; ".join(
                 str(r["id"]) + ":" + str(r["chat_id"]) + "/" + str(r["username"] or "-") + " '" + str(r["name"] or "")[:30] + "' by=" + str(r["added_by"]) +
                 " tg=" + str(r["owner_tg_username"] or "-") + (" off" if not r["enabled"] else "") for r in rs))
-        for r in q("SELECT username FROM users WHERE lower(username) LIKE '%zd%'"):
-            print("[TG map] site user: " + r["username"])
+        for tb, col in (("kick_channels", "slug"), ("tt_channels", "slug"), ("yt_channels", "channel_id")):
+            for r in q("SELECT id, " + col + " s, name, added_by, enabled, auto_send, live FROM " + tb + " WHERE lower(added_by)='zd5qr' OR lower(name) LIKE '%drb%' OR lower(" + col + ") LIKE '%drb%' OR name LIKE '%دربح%'"):
+                print("[TG map] " + tb + " " + str(r["id"]) + ":" + str(r["s"]) + " '" + str(r["name"] or "")[:25] + "' by=" + str(r["added_by"]) +
+                      " en=" + str(r["enabled"]) + " auto=" + str(r["auto_send"]))
+        for r in q("SELECT id, channel_id, channel_name, added_by, enabled, target_tg_ids FROM discord_feeds"):
+            print("[TG map] dc_feed " + str(r["id"]) + " " + str(r["channel_name"]) + " by=" + str(r["added_by"]) + " en=" + str(r["enabled"]) + " tg=" + str(r["target_tg_ids"]))
+        for r in q("SELECT feed_id, tg_channel_id, username FROM feed_subs WHERE enabled=1"):
+            print("[TG map] feed_sub feed=" + str(r["feed_id"]) + " tg=" + str(r["tg_channel_id"]) + " by=" + str(r["username"]))
+        for r in q("SELECT source, source_name, substr(text,1,40) t, ts FROM tg_sent_log WHERE tg_id=16 ORDER BY id DESC LIMIT 15"):
+            print("[TG map] sent16 " + str(r["ts"]) + " " + str(r["source"]) + " " + str(r["source_name"]) + " | " + str(r["t"]).replace("\n", " "))
     except Exception as e:
         print("[TG map] " + repr(e))
 

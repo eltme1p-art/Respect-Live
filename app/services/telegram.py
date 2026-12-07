@@ -6,7 +6,7 @@ import secrets
 
 from .. import config as C
 from .. import state
-from ..db import q1, run, tx, cfg, now
+from ..db import q, q1, run, tx, cfg, now
 from ..security import log_sec
 from .images import store_image
 
@@ -67,6 +67,81 @@ def tg_log(tg_id, chat_id, source, source_name, text, image, url, ok):
         print("[TG log] " + str(e))
 
 
+def chat_ids_of(chat_id, username=""):
+    """كل المعرّفات التي تدل على نفس القناة: الرقم (-100…) و @اليوزر، بأحرف صغيرة"""
+    out = set()
+    cid = str(chat_id or "").strip()
+    un = str(username or "").strip()
+    for v in (cid, un):
+        if v:
+            if not v.startswith("-") and not v.isdigit() and not v.startswith("@"):
+                v = "@" + v
+            out.add(v.lower())
+    for v in list(out):
+        try:
+            if v.startswith("@"):
+                for tb in ("tg_known_channels", "tg_channels"):
+                    for r in q("SELECT chat_id FROM " + tb + " WHERE lower(username)=? OR lower(chat_id)=?", (v, v)):
+                        out.add(str(r["chat_id"]).lower())
+            else:
+                for tb in ("tg_known_channels", "tg_channels"):
+                    for r in q("SELECT username FROM " + tb + " WHERE chat_id=?", (v,)):
+                        if r["username"]:
+                            u = r["username"] if r["username"].startswith("@") else "@" + r["username"]
+                            out.add(u.lower())
+        except Exception:
+            pass
+    return out
+
+
+def chat_canon(chat_id, username=""):
+    """معرّف موحّد للقناة: الرقم إن عُرف، وإلا @اليوزر — حتى لا تُعامل القناة كقناتين"""
+    ids = chat_ids_of(chat_id, username)
+    nums = sorted(i for i in ids if not i.startswith("@"))
+    return nums[0] if nums else (sorted(ids)[0] if ids else str(chat_id))
+
+
+def exclusive_owner():
+    return (cfg("tg_exclusive_owner", "zd5qr") or "").strip().lower()
+
+
+def exclusive_holder(chat_id, username=""):
+    """صاحب القناة الحصري إن كانت القناة عنده (القناة الرسمية تبقى في حسابه فقط)"""
+    own = exclusive_owner()
+    if not own:
+        return ""
+    ids = chat_ids_of(chat_id, username)
+    for r in q("SELECT chat_id, username, added_by FROM tg_channels WHERE lower(added_by)=?", (own,)):
+        if chat_ids_of(r["chat_id"], r["username"]) & ids:
+            return r["added_by"]
+    return ""
+
+
+def enforce_exclusive():
+    """يحذف قنوات صاحب الحساب الحصري (zd5qr) من أي حساب آخر — بالرقم أو باليوزر"""
+    own = exclusive_owner()
+    if not own:
+        return 0
+    mine = set()
+    for r in q("SELECT chat_id, username FROM tg_channels WHERE lower(added_by)=?", (own,)):
+        mine |= chat_ids_of(r["chat_id"], r["username"])
+    if not mine:
+        return 0
+    removed = []
+    for r in q("SELECT id, chat_id, username, name, added_by FROM tg_channels WHERE lower(added_by)!=?", (own,)):
+        if chat_ids_of(r["chat_id"], r["username"]) & mine:
+            removed.append(r)
+    if removed:
+        ids = tuple(r["id"] for r in removed)
+        ph = ",".join("?" * len(ids))
+        with tx() as c:
+            c.execute("DELETE FROM feed_subs WHERE tg_channel_id IN (" + ph + ")", ids)
+            c.execute("DELETE FROM tg_channels WHERE id IN (" + ph + ")", ids)
+        for r in removed:
+            print("[TG exclusive] removed " + str(r["chat_id"]) + " " + str(r["username"] or "") + " (" + str(r["name"] or "") + ") from " + r["added_by"])
+    return len(removed)
+
+
 def claim_send(chat_id, keys):
     """منع التكرار على مستوى القناة نفسها مهما كان عدد الحسابات المرتبطة بها.
     keys: [(مفتاح الحدث, نافذة بالثواني)]. يرجع False إن وصل نفس الحدث لهذه القناة خلال نافذته."""
@@ -88,24 +163,25 @@ def claim_send(chat_id, keys):
 
 
 async def tg_deliver(rows, text, image, btn, url, source, source_name="", keys=None):
-    """يرسل مرة واحدة لكل chat_id (منع التكرار) ويسجّل في سجل كل قناة. يرجع {chat_id: نجاح}
+    """يرسل مرة واحدة لكل chat_id (منع التكرار) ويسجّل في سجل كل قناة. يرجع {معرّف القناة الموحّد: نجاح}
     keys: مفاتيح الحدث — القناة لا تستلم نفس الحدث مرتين حتى لو أضافها أكثر من حساب."""
     results = {}
     skipped = set()
     for tg in rows:
         cid = tg["chat_id"]
-        if cid in skipped:
+        canon = chat_canon(cid, tg.get("username") if hasattr(tg, "get") else "")
+        if canon in skipped:
             continue
-        if cid not in results:
-            if not claim_send(cid, keys):
-                skipped.add(cid)
+        if canon not in results:
+            if not claim_send(canon, keys):
+                skipped.add(canon)
                 continue
             try:
-                results[cid] = bool(await tg_send(cid, text, image, btn, url))
+                results[canon] = bool(await tg_send(cid, text, image, btn, url))
             except Exception:
-                results[cid] = False
-            state.STATS["tg_sent" if results[cid] else "tg_failed"] += 1
-        tg_log(tg["id"], cid, source, source_name, text, image, url, results[cid])
+                results[canon] = False
+            state.STATS["tg_sent" if results[canon] else "tg_failed"] += 1
+        tg_log(tg["id"], cid, source, source_name, text, image, url, results[canon])
     return results
 
 

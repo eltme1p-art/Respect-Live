@@ -17,7 +17,8 @@ LIVE_REPEAT_WINDOW = 2 * 3600  # لا تنبيه بث ثانٍ لنفس القن
 
 def _owner_first(events):
     """حساب الإدارة أولاً: إن كانت القناة الرسمية مرتبطة بأكثر من حساب، تصلها رسالة الإدارة وحدها"""
-    return sorted(events, key=lambda e: (e[0]["added_by"] != C.ADMIN_USERNAME, e[0]["id"]))
+    own = tg.exclusive_owner()
+    return sorted(events, key=lambda e: (e[0]["added_by"].lower() != own, e[0]["added_by"] != C.ADMIN_USERNAME, e[0]["id"]))
 
 
 # ═══ كيك + تيك توك (بث مباشر) ═══

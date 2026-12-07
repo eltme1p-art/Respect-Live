@@ -152,6 +152,9 @@ async def verify_start(req):
              "\n• كتابة المعرّف بشكل صحيح\n• نشر أي رسالة في القناة أولاً", bot_link=bl)
     if q1("SELECT 1 x FROM tg_channels WHERE chat_id=? AND added_by=?", (info["chat_id"], req.username)):
         fail(409, "أنت أضفت هذه القناة مسبقاً")
+    _h = tg.exclusive_holder(info["chat_id"], info.get("username") or "")
+    if _h and _h.lower() != req.username.lower():
+        fail(409, "هذه القناة مرتبطة بحساب آخر ولا يمكن إضافتها")
     if not check_limit(req.username, "tg", req.user["role"]):
         fail(400, "وصلت الحد (" + str(limit_info(req.username, "tg", req.user["role"])["limit"]) + ")")
     if q1("SELECT id FROM tg_verifications WHERE tg_chat_id=? AND site_username=? AND status IN ('pending','awaiting_admin') AND expires>?", (info["chat_id"], req.username, now())):
@@ -234,6 +237,9 @@ async def verify_code(req):
         fail(400, "رمز خاطئ")
     if q1("SELECT 1 x FROM tg_channels WHERE chat_id=? AND added_by=?", (row["tg_chat_id"], req.username)):
         fail(409, "مضافة مسبقاً")
+    _h = tg.exclusive_holder(row["tg_chat_id"], row.get("tg_chat_username") or "")
+    if _h and _h.lower() != req.username.lower():
+        fail(409, "هذه القناة مرتبطة بحساب آخر ولا يمكن إضافتها")
     with tx() as c:
         c.execute("INSERT INTO tg_channels(chat_id,username,name,avatar,banner,enabled,verified,owner_tg_id,owner_tg_username,added_by,created) VALUES(?,?,?,?,?,1,1,?,?,?,?)",
                   (row["tg_chat_id"], row.get("tg_chat_username") or "", row["tg_chat_name"], row["tg_chat_avatar"], "", row["tg_user_id"], row["tg_username"], req.username, now()))

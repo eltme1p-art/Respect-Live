@@ -52,6 +52,12 @@ class SecurityHeaders:
 @asynccontextmanager
 async def lifespan(app):
     db.init_db(hash_pw, new_salt)
+    try:
+        n = tg.enforce_exclusive()
+        if n:
+            print("[TG exclusive] removed " + str(n) + " duplicate link(s) of the main channel")
+    except Exception as e:
+        print("[TG exclusive] " + repr(e))
     pages.load_assets()
     jobs.start()
     await dcb.start()
